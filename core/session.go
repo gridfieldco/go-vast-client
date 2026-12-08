@@ -111,10 +111,7 @@ type VMSSessionMethod func(context.Context, string, Params, []http.Header) (Rend
 func NewVMSSession(config *VMSConfig) (*VMSSession, error) {
 	//Create a new session object
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{
-		InsecureSkipVerify: !config.SslVerify, // #nosec G402 -- public SslVerify API; default verify-on. nosemgrep: go.lang.security.audit.crypto.insecure-skip-verify
-		MinVersion:         tls.VersionTLS12,
-	}
+	transport.TLSClientConfig = clientTLSConfig(config.SslVerify, config.TLSConfig)
 	transport.MaxConnsPerHost = config.MaxConnections
 	if config.Timeout != nil {
 		transport.IdleConnTimeout = *config.Timeout
@@ -465,4 +462,20 @@ func doRequestWithRetries(ctx context.Context, s *VMSSession, verb, url string, 
 		break
 	}
 	return result, err
+}
+
+// clientTLSConfig returns the TLS configuration for connections to VMS: a clone of custom when the
+// caller supplied one, with MinVersion raised to TLS 1.2, and otherwise the SslVerify behaviour.
+func clientTLSConfig(sslVerify bool, custom *tls.Config) *tls.Config {
+	if custom != nil {
+		c := custom.Clone()
+		if c.MinVersion < tls.VersionTLS12 {
+			c.MinVersion = tls.VersionTLS12
+		}
+		return c
+	}
+	return &tls.Config{
+		InsecureSkipVerify: !sslVerify, // #nosec G402 -- public SslVerify API; default verify-on. nosemgrep: go.lang.security.audit.crypto.insecure-skip-verify
+		MinVersion:         tls.VersionTLS12,
+	}
 }

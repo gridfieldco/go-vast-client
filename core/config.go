@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -23,13 +24,18 @@ type VMSConfig struct {
 	// instead of sending X-Tenant-Name on /api/token/. VMS treats path and header as equivalent
 	// at login.
 	UseTenantTokenPath bool
-	SslVerify          bool           // Whether to verify SSL certificates.
-	RespectProxy       bool           // Whether to respect proxy environment variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY).
-	Timeout            *time.Duration // HTTP client timeout. If nil, a default is applied by validators.
-	MaxConnections     int            // Maximum number of concurrent HTTP connections.
-	UserAgent          string         // Optional custom User-Agent header to use in HTTP requests. If empty, a default may be applied.
-	ApiVersion         string         // Optional API version
-	PageSize           int            // Default page size for iterators
+	SslVerify          bool // Whether to verify SSL certificates.
+	// TLSConfig, when set, is the TLS configuration for every connection to VMS, the token
+	// requests included, and SslVerify is ignored. It lets a caller verify VMS against its own
+	// roots (RootCAs) or accept one known certificate (VerifyPeerCertificate). The client uses a
+	// clone and raises MinVersion to TLS 1.2 when it is lower.
+	TLSConfig      *tls.Config
+	RespectProxy   bool           // Whether to respect proxy environment variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY).
+	Timeout        *time.Duration // HTTP client timeout. If nil, a default is applied by validators.
+	MaxConnections int            // Maximum number of concurrent HTTP connections.
+	UserAgent      string         // Optional custom User-Agent header to use in HTTP requests. If empty, a default may be applied.
+	ApiVersion     string         // Optional API version
+	PageSize       int            // Default page size for iterators
 	// Context is an optional external context for controlling HTTP request lifecycle.
 	// When provided, it will be used as the parent context for all HTTP requests made by the client.
 	Context context.Context

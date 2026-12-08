@@ -57,6 +57,7 @@ func createAuthenticator(config *VMSConfig) (Authenticator, error) {
 			Host:         config.Host,
 			Port:         config.Port,
 			SslVerify:    config.SslVerify,
+			TLSConfig:    config.TLSConfig,
 			RespectProxy: config.RespectProxy,
 			Username:     config.Username,
 			Password:     config.Password,
@@ -98,9 +99,11 @@ type jwtToken struct {
 }
 
 type JWTAuthenticator struct {
-	Host         string
-	Port         uint64
-	SslVerify    bool
+	Host      string
+	Port      uint64
+	SslVerify bool
+	// TLSConfig, when set, replaces SslVerify for the token requests (see VMSConfig.TLSConfig).
+	TLSConfig    *tls.Config
 	RespectProxy bool
 	Username     string
 	Password     string
@@ -257,9 +260,9 @@ func (auth *JWTAuthenticator) acquireToken(client *http.Client) error {
 //  3. Reuse Window (auth.reuseWindow / auth.lastAuthorized):
 //     - lastAuthorized is set on each successful authorization
 //     - A call that finds a usable token authorized less than reuseWindow ago
-//       reuses it instead of clearing it and calling again. This covers goroutines
-//       woken from Wait() and callers that arrive just after a peer finished
-//       (e.g. a 401 for a token the peer has already replaced)
+//     reuses it instead of clearing it and calling again. This covers goroutines
+//     woken from Wait() and callers that arrive just after a peer finished
+//     (e.g. a 401 for a token the peer has already replaced)
 //
 //  4. Token Clearing Strategy:
 //     - Before attempting authorization, we clear auth.Token.Access
@@ -319,10 +322,7 @@ func (auth *JWTAuthenticator) authorize() error {
 
 	// Now make HTTP calls without holding the lock
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: !auth.SslVerify, // #nosec G402 -- public SslVerify API; default verify-on. nosemgrep: go.lang.security.audit.crypto.insecure-skip-verify
-			MinVersion:         tls.VersionTLS12,
-		},
+		TLSClientConfig: clientTLSConfig(auth.SslVerify, auth.TLSConfig),
 	}
 	if auth.RespectProxy {
 		tr.Proxy = http.ProxyFromEnvironment
@@ -382,7 +382,9 @@ func (auth *JWTAuthenticator) equal(other Authenticator) bool {
 		auth.Port == otherAuth.Port &&
 		auth.Tenant == otherAuth.Tenant &&
 		auth.useTenantTokenPath == otherAuth.useTenantTokenPath &&
-		auth.SslVerify == otherAuth.SslVerify
+		auth.SslVerify == otherAuth.SslVerify &&
+		// The same *tls.Config, so sessions that trust different roots never share a login.
+		auth.TLSConfig == otherAuth.TLSConfig
 }
 
 func (auth *JWTAuthenticator) setInitialized(state bool) {
