@@ -51,3 +51,26 @@ func (c *Cluster) ClusterRunPreInstallValidationsWithContext_POST(ctx context.Co
 func (c *Cluster) ClusterRunPreInstallValidations_POST(body core.Params) (core.Record, error) {
 	return c.ClusterRunPreInstallValidationsWithContext_POST(c.Rest.GetCtx(), body)
 }
+
+// ClusterPreInstallValidationIssuesWithContext_GET reads the issues the cluster's last pre-install
+// validation found, which the caller runs with ClusterRunPreInstallValidations_POST; that call's
+// answer carries the issues no more than the published schema does, so the result is read here. The
+// path names the issues resource rather than the clusters resource, and this method is on Cluster
+// because it belongs to the same stand-up capability as the run above, which saves wiring a resource
+// of its own for one read.
+//
+// method: GET
+// url: /issues/pre_install_validations/
+func (c *Cluster) ClusterPreInstallValidationIssuesWithContext_GET(ctx context.Context) (core.RecordSet, error) {
+	result, err := core.Request[core.RecordSet](ctx, c, http.MethodGet, "issues/pre_install_validations/", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ClusterPreInstallValidationIssues_GET reads the pre-install validation issues with the resource's
+// stored context.
+func (c *Cluster) ClusterPreInstallValidationIssues_GET() (core.RecordSet, error) {
+	return c.ClusterPreInstallValidationIssuesWithContext_GET(c.Rest.GetCtx())
+}
