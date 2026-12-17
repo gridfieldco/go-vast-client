@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -421,7 +422,7 @@ func TestBaseAuthAuthenticatorInitialization(t *testing.T) {
 func TestCreateAuthenticatorDoesNotAuthorize(t *testing.T) {
 	// Clear global authenticators list for clean test
 	originalAuthenticators := authenticators
-	authenticators = []Authenticator{}
+	authenticators = nil
 	defer func() {
 		authenticators = originalAuthenticators
 	}()
@@ -463,7 +464,7 @@ func TestConcurrentAuthenticatorCreation(t *testing.T) {
 	// Clear global authenticators list for clean test
 	authenticatorsMu.Lock()
 	originalAuthenticators := authenticators
-	authenticators = []Authenticator{}
+	authenticators = nil
 	authenticatorsMu.Unlock()
 
 	defer func() {
@@ -517,9 +518,9 @@ func TestConcurrentAuthenticatorCreation(t *testing.T) {
 	}
 
 	// Verify only ONE authenticator was added to global list
-	authenticatorsMu.Lock()
-	count := len(authenticators)
-	authenticatorsMu.Unlock()
+	count := cachedAuthenticators()
+	// The authenticators are held weakly by the cache, so keep them alive until they are counted.
+	runtime.KeepAlive(auths)
 
 	if count != 1 {
 		t.Errorf("Expected 1 authenticator in global list, got %d", count)

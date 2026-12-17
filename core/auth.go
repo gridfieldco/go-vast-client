@@ -11,12 +11,59 @@ import (
 	"strconv"
 	"sync"
 	"time"
+	"weak"
 )
 
+// authenticators is the process's cache of authenticators, so that sessions with equal
+// configurations share one login. It holds each authenticator by weak pointer: a session holds
+// its authenticator, so an entry lives while a session that uses it does, and once no session
+// references it the collector frees it and the next createAuthenticator drops the entry. A strong
+// cache would grow by one entry for every configuration a caller ever made, a new *tls.Config
+// included, and every entry would keep its username and password in memory for the life of the
+// process.
 var (
-	authenticators   []Authenticator
+	authenticators   []authenticatorEntry
 	authenticatorsMu sync.Mutex
 )
+
+// authenticatorEntry is one cached authenticator. get returns nil once it has been collected.
+type authenticatorEntry interface {
+	get() Authenticator
+}
+
+// weakAuthenticator holds an authenticator of concrete type *T by weak pointer.
+type weakAuthenticator[T any, P interface {
+	*T
+	Authenticator
+}] struct {
+	pointer weak.Pointer[T]
+}
+
+func (w weakAuthenticator[T, P]) get() Authenticator {
+	if v := w.pointer.Value(); v != nil {
+		return P(v)
+	}
+	return nil
+}
+
+// strongAuthenticator holds an authenticator of a type this package does not know, which a weak
+// pointer cannot name. Every authenticator createAuthenticator makes is one of the known types.
+type strongAuthenticator struct{ authenticator Authenticator }
+
+func (s strongAuthenticator) get() Authenticator { return s.authenticator }
+
+// cacheEntry makes the entry that holds authenticator.
+func cacheEntry(authenticator Authenticator) authenticatorEntry {
+	switch a := authenticator.(type) {
+	case *JWTAuthenticator:
+		return weakAuthenticator[JWTAuthenticator, *JWTAuthenticator]{weak.Make(a)}
+	case *ApiRTokenAuthenticator:
+		return weakAuthenticator[ApiRTokenAuthenticator, *ApiRTokenAuthenticator]{weak.Make(a)}
+	case *BaseAuthAuthenticator:
+		return weakAuthenticator[BaseAuthAuthenticator, *BaseAuthAuthenticator]{weak.Make(a)}
+	}
+	return strongAuthenticator{authenticator}
+}
 
 type Authenticator interface {
 	authorize() error
@@ -26,8 +73,9 @@ type Authenticator interface {
 	isInitialized() bool
 }
 
-// createAuthenticator creates a new Authenticator instance based on the provided VMSConfig.
-// Each session gets its own authenticator instance to avoid global state issues.
+// createAuthenticator creates a new Authenticator instance based on the provided VMSConfig, or
+// returns the live one an equal configuration made, so that live sessions with equal
+// configurations share one login (see authenticators).
 //
 // Priority: ApiToken > BasicAuth > JWT.
 // JWT login defaults to POST /api/token/ with optional X-Tenant-Name when Tenant is set.
@@ -75,12 +123,25 @@ func createAuthenticator(config *VMSConfig) (Authenticator, error) {
 		authenticatorsMu.Lock()
 		defer authenticatorsMu.Unlock()
 
-		for _, existingAuthenticator := range authenticators {
-			if existingAuthenticator.equal(authenticator) {
-				return existingAuthenticator, nil
+		// Drop the entries whose authenticator was collected, and look for a live equal one.
+		var shared Authenticator
+		live := authenticators[:0]
+		for _, entry := range authenticators {
+			existing := entry.get()
+			if existing == nil {
+				continue
+			}
+			live = append(live, entry)
+			if shared == nil && existing.equal(authenticator) {
+				shared = existing
 			}
 		}
-		authenticators = append(authenticators, authenticator)
+		clear(authenticators[len(live):])
+		authenticators = live
+		if shared != nil {
+			return shared, nil
+		}
+		authenticators = append(authenticators, cacheEntry(authenticator))
 		return authenticator, nil
 	}
 
